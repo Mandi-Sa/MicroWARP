@@ -30,6 +30,26 @@ build_wgcf_download_url() {
     echo "$RAW_URL"
 }
 
+capture_docker_return_route() {
+    DOCKER_RETURN_ROUTE=$(ip -4 route show default 2>/dev/null | head -n 1 || true)
+    DOCKER_RETURN_GW=$(printf '%s\n' "$DOCKER_RETURN_ROUTE" | awk '{for (i = 1; i <= NF; i++) if ($i == "via") print $(i + 1)}')
+    DOCKER_RETURN_DEV=$(printf '%s\n' "$DOCKER_RETURN_ROUTE" | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") print $(i + 1)}')
+
+    if [ -n "$DOCKER_RETURN_DEV" ]; then
+        DOCKER_RETURN_IP=$(ip -4 addr show dev "$DOCKER_RETURN_DEV" 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n 1)
+    else
+        DOCKER_RETURN_IP=""
+    fi
+}
+
+restore_docker_return_route() {
+    if [ -n "${DOCKER_RETURN_IP:-}" ] && [ -n "${DOCKER_RETURN_GW:-}" ] && [ -n "${DOCKER_RETURN_DEV:-}" ]; then
+        ip rule add from "$DOCKER_RETURN_IP" table 128 priority 100 2>/dev/null || true
+        ip route replace table 128 default via "$DOCKER_RETURN_GW" dev "$DOCKER_RETURN_DEV" 2>/dev/null || true
+        log_info "已恢复 Docker 发布端口回程路由 (${DOCKER_RETURN_IP} via ${DOCKER_RETURN_GW} dev ${DOCKER_RETURN_DEV})" "Docker published-port return route restored."
+    fi
+}
+
 if [ "${MICROWARP_TEST_MODE:-0}" = "1" ]; then
     return 0 2>/dev/null || exit 0
 fi
@@ -250,6 +270,7 @@ fi
 # ==========================================
 if [ "$USE_FALLBACK" = "0" ]; then
     sed -i '/src_valid_mark/d' /usr/bin/wg-quick
+    capture_docker_return_route
     PRE_WARP_ROUTE=$(ip route get 100.64.0.1 2>/dev/null | head -n 1 || true)
     PRE_WARP_GW=$(printf '%s\n' "$PRE_WARP_ROUTE" | awk '{for (i = 1; i <= NF; i++) if ($i == "via") print $(i + 1)}')
     PRE_WARP_DEV=$(printf '%s\n' "$PRE_WARP_ROUTE" | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") print $(i + 1)}')
@@ -257,6 +278,7 @@ if [ "$USE_FALLBACK" = "0" ]; then
     log_step "启动 Linux 内核级 wg0 网卡..." "Starting Linux kernel wg0 interface..."
     wg-quick up wg0 > /dev/null 2>&1
     sleep 3
+    restore_docker_return_route
 
     TAILSCALE_CIDR=${TAILSCALE_CIDR:-"100.64.0.0/10"}
     if [ -n "$PRE_WARP_GW" ] && [ -n "$PRE_WARP_DEV" ]; then
