@@ -8,6 +8,9 @@ name: Build and Publish MicroWARP
 on:
   release:
     types: [published]
+  push:
+    branches:
+      - fix/docker-published-port-route
   workflow_dispatch:
     inputs:
       image_tag:
@@ -59,7 +62,10 @@ jobs:
             # 3. 【灰度测试专属】如果是手动点击 Run workflow 触发，自动打上你输入的标签 (默认 preview)
             type=raw,value=${{ github.event.inputs.image_tag }},enable=${{ github.event_name == 'workflow_dispatch' }}
             
-            # 4. 【分支绑定】推送 next 分支打 preview 标签
+            # 4. 【修复分支测试】推送 Docker 发布端口回程路由修复分支时打 route-fix 标签
+            type=raw,value=route-fix,enable=${{ github.ref == 'refs/heads/fix/docker-published-port-route' && github.event_name == 'push' }}
+            
+            # 5. 【分支绑定】推送 next 分支打 preview 标签
             type=raw,value=preview,enable=${{ github.ref == 'refs/heads/next' && github.event_name == 'push' }}
 
       - name: Build and push Docker image
